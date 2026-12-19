@@ -1,61 +1,67 @@
 #!/bin/bash
+#SBATCH --job-name=amrfinder
+#SBATCH --output=results/logs/amrfinder_%A_%a.out
+#SBATCH --error=results/logs/amrfinder_%A_%a.err
+#SBATCH --time=02:00:00
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=8G
+#SBATCH --array=1-1000%50
 
 # ============================================================
-# Batch amrfinder analysis
-# Iterate over all .fasta files in data
+# SLURM array job for AMRFinderPlus
+# Processes one genome per array task
 # ============================================================
 
 set -u
 
-# folder of input
-INPUT_DIR="data/"
+# Activate environment (modify if needed)
+# source ~/miniconda3/etc/profile.d/conda.sh
+# conda activate amrfinder
 
-# folder of amrfinder output
+# Paths
+INPUT_DIR="data"
 OUTPUT_DIR="results/amrfinder"
-
-# folder of logs
 LOG_DIR="results/logs"
+SAMPLE_LIST="samples_list.txt"
 
-mkdir -p "$OUTPUT_DIR"
-mkdir -p "$LOG_DIR"
+mkdir -p "$OUTPUT_DIR" "$LOG_DIR"
 
+# Create sample list if it doesn't exist
+if [ ! -f "$SAMPLE_LIST" ]; then
+    ls "$INPUT_DIR"/*.fasta | xargs -n1 basename | sed 's/\.fasta$//' > "$SAMPLE_LIST"
+fi
 
-# Iterate over all .fasta
-for GENOME in "$INPUT_DIR"/*.fasta
-do
+# Get sample for this array task
+SAMPLE=$(sed -n "${SLURM_ARRAY_TASK_ID}p" "$SAMPLE_LIST")
+GENOME="${INPUT_DIR}/${SAMPLE}.fasta"
 
-    # extract sample names from files name
-    # rawdata/ASSEMBLY__AAA0000.fasta
-    # ↓
-    # ASSEMBLY__AAA0000
-    SAMPLE=$(basename "$GENOME" .fasta)
+if [ ! -f "$GENOME" ]; then
+    echo "ERROR: Genome not found: $GENOME"
+    exit 1
+fi
 
-    echo "=============================================="
-    echo "Starting amrfinder: $SAMPLE"
-    echo "Input: $GENOME"
-    echo "Start: $(date)"
-    echo "=============================================="
+echo "=============================================="
+echo "Task ID:    ${SLURM_ARRAY_TASK_ID}"
+echo "Sample:     ${SAMPLE}"
+echo "Input:      ${GENOME}"
+echo "Start:      $(date)"
+echo "=============================================="
 
-    # create individual folder for each sample
-    SAMPLE_OUT="$OUTPUT_DIR/$SAMPLE"
+# Output directory for this sample
+SAMPLE_OUT="${OUTPUT_DIR}/${SAMPLE}"
+mkdir -p "$SAMPLE_OUT"
 
-    mkdir -p "$SAMPLE_OUT"
+# Run AMRFinderPlus
+amrfinder -n "$GENOME" \
+    -o "${SAMPLE_OUT}/${SAMPLE}.tsv" \
+    --threads ${SLURM_CPUS_PER_TASK}
 
-    # run amrfinder
-    amrfinder -n "$GENOME" -o "$SAMPLE_OUT/${SAMPLE}.tsv" \
-        > "$LOG_DIR/${SAMPLE}_amrfinder.log" 2>&1
+EXIT_CODE=$?
 
-    # judge if it ran successfully
-    if [ $? -eq 0 ]; then
-        echo "SUCCESS: $SAMPLE"
-    else
-        echo "ERROR: $SAMPLE"
-        echo "Check log: $LOG_DIR/${SAMPLE}_amrfinder.log"
-    fi
+if [ $EXIT_CODE -eq 0 ]; then
+    echo "SUCCESS: ${SAMPLE}"
+else
+    echo "ERROR: ${SAMPLE} (exit code ${EXIT_CODE})"
+fi
 
-    echo "End: $(date)"
-    echo ""
-
-done
-
-echo "All amrfinder analyses finished."
+echo "End: $(date)"
