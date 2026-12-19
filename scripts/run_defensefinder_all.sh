@@ -1,63 +1,73 @@
 #!/bin/bash
+#SBATCH --job-name=defensefinder
+#SBATCH --output=results/logs/defensefinder_%A_%a.out
+#SBATCH --error=results/logs/defensefinder_%A_%a.err
+#SBATCH --time=04:00:00
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=16G
+#SBATCH --array=1-1000%40
 
 # ============================================================
-# Batch defensefinder analysis
-# Iterate over all .fasta files in data
+# SLURM array job for DefenseFinder
+# Processes one genome per array task
 # ============================================================
 
 set -u
 
-# folder of input
-INPUT_DIR="data/"
+# Activate environment (modify if needed)
+# source ~/miniconda3/etc/profile.d/conda.sh
+# conda activate defensefinder
 
-# folder of defensefinder output
+# Paths
+INPUT_DIR="data"
 OUTPUT_DIR="results/defensefinder"
-
-# folder of logs
 LOG_DIR="results/logs"
+SAMPLE_LIST="samples_list.txt"
 
-mkdir -p "$OUTPUT_DIR"
-mkdir -p "$LOG_DIR"
+mkdir -p "$OUTPUT_DIR" "$LOG_DIR"
 
-# Iterate over all .fasta
-for GENOME in "$INPUT_DIR"/*.fasta
-do
+# Create sample list if it doesn't exist
+if [ ! -f "$SAMPLE_LIST" ]; then
+    ls "$INPUT_DIR"/*.fasta | xargs -n1 basename | sed 's/\.fasta$//' > "$SAMPLE_LIST"
+fi
 
-    # extract sample names from files name
-    # rawdata/ASSEMBLY__AAA0000.fasta
-    # ↓
-    # ASSEMBLY__AAA0000
-    SAMPLE=$(basename "$GENOME" .fasta)
+# Get sample for this array task
+SAMPLE=$(sed -n "${SLURM_ARRAY_TASK_ID}p" "$SAMPLE_LIST")
+GENOME="${INPUT_DIR}/${SAMPLE}.fasta"
 
-    echo "=============================================="
-    echo "Starting defensefinder: $SAMPLE"
-    echo "Input: $GENOME"
-    echo "Start: $(date)"
-    echo "=============================================="
+if [ ! -f "$GENOME" ]; then
+    echo "ERROR: Genome not found: $GENOME"
+    exit 1
+fi
 
-    # create individual folder for each sample
-    SAMPLE_OUT="$OUTPUT_DIR/$SAMPLE"
+echo "=============================================="
+echo "Task ID:    ${SLURM_ARRAY_TASK_ID}"
+echo "Sample:     ${SAMPLE}"
+echo "Input:      ${GENOME}"
+echo "Start:      $(date)"
+echo "=============================================="
 
-    mkdir -p "$SAMPLE_OUT"
+# Output directory for this sample
+SAMPLE_OUT="${OUTPUT_DIR}/${SAMPLE}"
+mkdir -p "$SAMPLE_OUT"
 
-    # run defensefinder
-    defense-finder run \
-    "$GENOME" \
-    --out-dir results/defensefinder/"$SAMPLE" \
-    --workers 4 \
-        > "$LOG_DIR/${SAMPLE}_defensefinder.log" 2>&1
+# Skip if already done
+if [ -f "${SAMPLE_OUT}/defense_finder_systems.tsv" ] || [ -f "${SAMPLE_OUT}/${SAMPLE}_defense_finder_systems.tsv" ]; then
+    echo "SKIP: ${SAMPLE} (results already exist)"
+    exit 0
+fi
 
-    # judge if it ran successfully
-    if [ $? -eq 0 ]; then
-        echo "SUCCESS: $SAMPLE"
-    else
-        echo "ERROR: $SAMPLE"
-        echo "Check log: $LOG_DIR/${SAMPLE}_defensefinder.log"
-    fi
+# Run DefenseFinder
+defense-finder run "$GENOME" \
+    --out-dir "$SAMPLE_OUT" \
+    --threads ${SLURM_CPUS_PER_TASK}
 
-    echo "End: $(date)"
-    echo ""
+EXIT_CODE=$?
 
-done
+if [ $EXIT_CODE -eq 0 ]; then
+    echo "SUCCESS: ${SAMPLE}"
+else
+    echo "ERROR: ${SAMPLE} (exit code ${EXIT_CODE})"
+fi
 
-echo "All defensefinder analyses finished."
+echo "End: $(date)"
