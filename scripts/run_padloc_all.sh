@@ -1,64 +1,73 @@
 #!/bin/bash
+#SBATCH --job-name=padloc
+#SBATCH --output=results/logs/padloc_%A_%a.out
+#SBATCH --error=results/logs/padloc_%A_%a.err
+#SBATCH --time=06:00:00
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=16G
+#SBATCH --array=1-1000%30
 
 # ============================================================
-# Batch PADLOC analysis
-# Iterate over all .fasta files in data
+# SLURM array job for PADLOC
+# Processes one genome per array task
 # ============================================================
 
 set -u
 
-# folder of input
-INPUT_DIR="data/"
+# Activate environment (modify if needed)
+# source ~/miniconda3/etc/profile.d/conda.sh
+# conda activate padloc
 
-# folder of PADLOC output
+# Paths
+INPUT_DIR="data"
 OUTPUT_DIR="results/padloc"
-
-# folder of logs
 LOG_DIR="results/logs"
+SAMPLE_LIST="samples_list.txt"
 
-mkdir -p "$OUTPUT_DIR"
-mkdir -p "$LOG_DIR"
+mkdir -p "$OUTPUT_DIR" "$LOG_DIR"
 
+# Create sample list if it doesn't exist
+if [ ! -f "$SAMPLE_LIST" ]; then
+    ls "$INPUT_DIR"/*.fasta | xargs -n1 basename | sed 's/\.fasta$//' > "$SAMPLE_LIST"
+fi
 
-# Iterate over all .fasta
-for GENOME in "$INPUT_DIR"/*.fasta
-do
+# Get sample for this array task
+SAMPLE=$(sed -n "${SLURM_ARRAY_TASK_ID}p" "$SAMPLE_LIST")
+GENOME="${INPUT_DIR}/${SAMPLE}.fasta"
 
-    # extract sample names from files name
-    # rawdata/ASSEMBLY__AAA0000.fasta
-    # ↓
-    # ASSEMBMBLY__AAA0000
-    SAMPLE=$(basename "$GENOME" .fasta)
+if [ ! -f "$GENOME" ]; then
+    echo "ERROR: Genome not found: $GENOME"
+    exit 1
+fi
 
-    echo "=============================================="
-    echo "Starting PADLOC: $SAMPLE"
-    echo "Input: $GENOME"
-    echo "Start: $(date)"
-    echo "=============================================="
+echo "=============================================="
+echo "Task ID:    ${SLURM_ARRAY_TASK_ID}"
+echo "Sample:     ${SAMPLE}"
+echo "Input:      ${GENOME}"
+echo "Start:      $(date)"
+echo "=============================================="
 
-    # create individual folder for each sample
-    SAMPLE_OUT="$OUTPUT_DIR/$SAMPLE"
+# Output directory for this sample
+SAMPLE_OUT="${OUTPUT_DIR}/${SAMPLE}"
+mkdir -p "$SAMPLE_OUT"
 
-    mkdir -p "$SAMPLE_OUT"
+# Skip if already done
+if ls "${SAMPLE_OUT}"/*padloc*.csv "${SAMPLE_OUT}"/*padloc*.tsv 2>/dev/null | grep -q .; then
+    echo "SKIP: ${SAMPLE} (results already exist)"
+    exit 0
+fi
 
-    # run PADLOC
-    padloc \
-        --fna "$GENOME" \
-        --outdir "$SAMPLE_OUT" \
-        --cpu 4 \
-        > "$LOG_DIR/${SAMPLE}_padloc.log" 2>&1
+# Run PADLOC
+padloc --faa "$GENOME" \
+    --outdir "$SAMPLE_OUT" \
+    --cpu ${SLURM_CPUS_PER_TASK}
 
-    # judge if it ran successfully
-    if [ $? -eq 0 ]; then
-        echo "SUCCESS: $SAMPLE"
-    else
-        echo "ERROR: $SAMPLE"
-        echo "Check log: $LOG_DIR/${SAMPLE}_padloc.log"
-    fi
+EXIT_CODE=$?
 
-    echo "End: $(date)"
-    echo ""
+if [ $EXIT_CODE -eq 0 ]; then
+    echo "SUCCESS: ${SAMPLE}"
+else
+    echo "ERROR: ${SAMPLE} (exit code ${EXIT_CODE})"
+fi
 
-done
-
-echo "All PADLOC analyses finished."
+echo "End: $(date)"
