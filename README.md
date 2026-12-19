@@ -6,7 +6,7 @@
 
 ## 📌 Project Overview
 
-This repository contains custom automated command-line workflows developed to process a massive dataset of **35,000+ Non-Tuberculous Mycobacteria (NTM) genomes**. The pipeline is fully optimized for execution on the University of Southampton's *IridisX* High-Performance Computing (HPC) cluster using **SLURM array jobs**.
+This repository contains custom automated command-line workflows developed to process a massive dataset of **24,000+ Non-Tuberculous Mycobacteria (NTM) genomes**. The pipeline is fully optimized for execution on the University of Southampton's *IridisX* High-Performance Computing (HPC) cluster using **SLURM array jobs**.
 
 The primary objective of these scripts is to conduct large-scale, parallelized profiling of:
 
@@ -24,15 +24,17 @@ All automated batch scripts are located in the `scripts/` directory:
 
 ## 🚀 Execution Guide (SLURM Workflow)
 
-All scripts are designed as **SLURM array jobs**. Each array task processes one genome. Below is an example using the DefenseFinder script (the same logic applies to the other tools).
+All scripts are designed as **SLURM array jobs**, where each array task processes one genome assembly.
 
 ### 1. Prepare the sample list
 
 ```bash
 ls data/*.fasta | xargs -n1 basename | sed 's/\.fasta$//' > samples_list.txt
+```
 
 ### 2. Activate the corresponding Conda environment
 
+```bash
 # DefenseFinder
 conda activate defensefinder
 
@@ -44,9 +46,11 @@ conda activate padloc
 
 # Phigaro
 conda activate phigaro
+```
 
 ### 3. Submit the SLURM array job
 
+```bash
 # DefenseFinder
 sbatch --array=1-$(wc -l < samples_list.txt)%40 scripts/run_defensefinder_slurm.sh
 
@@ -58,11 +62,13 @@ sbatch --array=1-$(wc -l < samples_list.txt)%30 scripts/run_padloc_slurm.sh
 
 # Phigaro
 sbatch --array=1-$(wc -l < samples_list.txt)%40 scripts/run_phigaro_slurm.sh
+```
 
-#Adjust the % number (maximum concurrent tasks) according to your cluster's limits and the tool's resource usage.
+> **Note:** Adjust the `%` number (maximum concurrent tasks) according to your cluster's limits and each tool's CPU/memory requirements.
 
 ### 4. Monitor job status
 
+```bash
 # Check overall queue
 squeue -u $USER
 
@@ -71,9 +77,11 @@ sacct -j <JOB_ID> --format=JobID,State,ExitCode,Elapsed
 
 # Tail a specific task log (example for DefenseFinder)
 tail -f results/logs/defensefinder_<JOB_ID>_<TASK_ID>.out
+```
 
 ### 5. Check results
 
+```bash
 # DefenseFinder
 find results/defensefinder -name "*defense*" | wc -l
 
@@ -85,5 +93,8 @@ find results/padloc -name "*padloc*" | wc -l
 
 # Phigaro
 find results/phigaro -name "*phigaro*" | wc -l
+```
 
-#⚠️ Disclaimer: Due to data privacy and clinical confidentiality, this repository only contains the computational pipeline scripts. Raw genomic data (.fasta) and patient-associated metadata from the university research project are strictly omitted.
+---
+
+> ⚠️ **Disclaimer:** Due to data privacy and clinical confidentiality, this repository only contains the workflow scripts and does not include raw sequencing data or clinical metadata.
