@@ -1,117 +1,74 @@
 #!/bin/bash
+#SBATCH --job-name=phigaro
+#SBATCH --output=results/logs/phigaro_%A_%a.out
+#SBATCH --error=results/logs/phigaro_%A_%a.err
+#SBATCH --time=04:00:00
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=16G
+#SBATCH --array=1-1000%40
 
 # ============================================================
-# Batch Phigaro analysis
-# run Phigaro with every .fasta files in data/ 
+# SLURM array job for Phigaro
+# Processes one genome per array task
 # ============================================================
 
-# if serious mistake in bash, easier to find out
 set -u
 
-# ------------------------------------------------------------
-# 1. Define Inut & Output Catelog
-# ------------------------------------------------------------
+# Activate environment (modify if needed)
+# source ~/miniconda3/etc/profile.d/conda.sh
+# conda activate phigaro
 
-# the folder storing all assembly FASTA
-INPUT_DIR="data/"
-
-# the folder storing all Phigaro results
+# Paths
+INPUT_DIR="data"
 OUTPUT_DIR="results/phigaro"
-
-# the folder storing all logs
 LOG_DIR="results/logs"
+SAMPLE_LIST="samples_list.txt"
 
-# ------------------------------------------------------------
-# 2. Create results directory
-# ------------------------------------------------------------
+mkdir -p "$OUTPUT_DIR" "$LOG_DIR"
 
-mkdir -p "$OUTPUT_DIR"
-mkdir -p "$LOG_DIR"
+# Create sample list if it doesn't exist
+if [ ! -f "$SAMPLE_LIST" ]; then
+    ls "$INPUT_DIR"/*.fasta | xargs -n1 basename | sed 's/\.fasta$//' > "$SAMPLE_LIST"
+fi
 
-# ------------------------------------------------------------
-# 3. Iterate over all .fasta files in data_test
-# ------------------------------------------------------------
+# Get sample for this array task
+SAMPLE=$(sed -n "${SLURM_ARRAY_TASK_ID}p" "$SAMPLE_LIST")
+GENOME="${INPUT_DIR}/${SAMPLE}.fasta"
 
-for GENOME in "$INPUT_DIR"/*.fasta
-do
+if [ ! -f "$GENOME" ]; then
+    echo "ERROR: Genome not found: $GENOME"
+    exit 1
+fi
 
-    # --------------------------------------------------------
-    # 4. Get sample names
-    #
-    # for example：
-    # rawdata/ASSEMBLY__AAA0000.fasta
-    #
-    # after basename：
-    # ASSEMBLY__AAA0000.fasta
-    #
-    # after removing .fasta：
-    # ASSEMBLY__AAA0000
-    # --------------------------------------------------------
+echo "=============================================="
+echo "Task ID:    ${SLURM_ARRAY_TASK_ID}"
+echo "Sample:     ${SAMPLE}"
+echo "Input:      ${GENOME}"
+echo "Start:      $(date)"
+echo "=============================================="
 
-    SAMPLE=$(basename "$GENOME" .fasta)
+# Output directory for this sample
+SAMPLE_OUT="${OUTPUT_DIR}/${SAMPLE}"
+mkdir -p "$SAMPLE_OUT"
 
-    # --------------------------------------------------------
-    # 5. Print the sample currently being analyzed
-    # --------------------------------------------------------
+# Skip if already done
+if ls "${SAMPLE_OUT}"/*phigaro* "${SAMPLE_OUT}"/*.tsv "${SAMPLE_OUT}"/*.csv 2>/dev/null | grep -q .; then
+    echo "SKIP: ${SAMPLE} (results already exist)"
+    exit 0
+fi
 
-    echo "================================================="
-    echo "Starting sample: $SAMPLE"
-    echo "Input file: $GENOME"
-    echo "Start time: $(date)"
-    echo "================================================="
+# Run Phigaro
+phigaro -f "$GENOME" \
+    -o "$SAMPLE_OUT" \
+    -t ${SLURM_CPUS_PER_TASK} \
+    --not-open
 
-    # --------------------------------------------------------
-    # 6. Create a dedicated results directory for the current sample
-    # --------------------------------------------------------
+EXIT_CODE=$?
 
-    SAMPLE_OUT="$OUTPUT_DIR/$SAMPLE"
+if [ $EXIT_CODE -eq 0 ]; then
+    echo "SUCCESS: ${SAMPLE}"
+else
+    echo "ERROR: ${SAMPLE} (exit code ${EXIT_CODE})"
+fi
 
-    mkdir -p "$SAMPLE_OUT"
-
-    # --------------------------------------------------------
-    # 7. run Phigaro
-    # --------------------------------------------------------
-
-    phigaro \
-        -f "$GENOME" \
-        -o "$SAMPLE_OUT/$SAMPLE" \
-        -e tsv gff bed html \
-        -t 4 \
-        -p \
-        --save-fasta \
-        --not-open \
-        --delete-shorts \
-        > "$LOG_DIR/${SAMPLE}_phigaro.log" 2>&1
-
-    # --------------------------------------------------------
-    # 8. Check if Phigaro ran successfully
-    #
-    # $?  means the exit status of the previous command
-    #
-    # 0 = normal result
-    # 非0 = mistake happened
-    # --------------------------------------------------------
-
-    if [ $? -eq 0 ]; then
-
-        echo "SUCCESS: $SAMPLE completed."
-
-    else
-
-        echo "ERROR: $SAMPLE failed."
-        echo "Please check:"
-        echo "$LOG_DIR/${SAMPLE}_phigaro.log"
-
-    fi
-
-    echo "End time: $(date)"
-    echo ""
-
-done
-
-# ------------------------------------------------------------
-# 9. all samples are analyzed
-# ------------------------------------------------------------
-
-echo "All Phigaro jobs finished."
-echo "Finish time: $(date)"
+echo "End: $(date)"
